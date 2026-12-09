@@ -18,7 +18,11 @@ import urllib3
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from utils.logger import setup_logger
-from config import HTTP_DEFAULT_TIMEOUT, OPENSTEAMTOOL_REPO_URL, OPENSTEAMTOOL_RELEASES_URL, SSL_VERIFY
+from config import (
+    HTTP_DEFAULT_TIMEOUT, SSL_VERIFY,
+    get_opensteamtool_repo_url, get_opensteamtool_releases_url, get_opensteamtool_owner_repo,
+    DEFAULT_OPENSTEAMTOOL_SOURCE,
+)
 
 # 禁用 SSL 警告（已主动禁用 verify，避免日志被 InsecureRequestWarning 污染）
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -43,11 +47,35 @@ class GitHubReleases(QObject):
     download_progress = pyqtSignal(int, int)  # downloaded_bytes, total_bytes
     download_finished = pyqtSignal(bool, str)  # success, message
 
-    def __init__(self, parent: Optional[QObject] = None):
+    def __init__(
+        self,
+        parent: Optional[QObject] = None,
+        source: str | None = None,
+        custom_repo_url: str | None = None,
+    ):
+        """
+        Args:
+            parent: QObject 父对象
+            source: 预设更新源标识（如 "OpenSteam001/OpenSteamTool"），传 None 使用默认
+            custom_repo_url: 自定义仓库 URL（当 source 为 "custom" 时使用，如 "https://github.com/user/repo"）
+        """
         super().__init__(parent)
         self._session = requests.Session()
         # SSL 证书验证设置
         self._session.verify = SSL_VERIFY
+
+        # 确定仓库配置
+        self._source = source or DEFAULT_OPENSTEAMTOOL_SOURCE
+        self._repo_url = custom_repo_url if (source == "custom" and custom_repo_url) else get_opensteamtool_repo_url(source)
+        self._releases_url = f"{self._repo_url}/releases"
+        self._owner, self._repo = get_opensteamtool_owner_repo(source)
+        # 如果是自定义且提供了 URL，从 URL 中解析 owner/repo
+        if source == "custom" and custom_repo_url:
+            match = re.search(r'github\.com/([^/]+)/([^/]+)', custom_repo_url)
+            if match:
+                self._owner, self._repo = match.group(1), match.group(2)
+
+        logger.info(f"GitHubReleases initialized with repo: {self._owner}/{self._repo} (source: {self._source})")
         # 使用浏览器级别的 headers 来避免 403/406 错误
         self._session.headers.update({
             "User-Agent": (
@@ -84,16 +112,16 @@ class GitHubReleases(QObject):
 
             # 访问 releases 页面
             resp = self._session.get(
-                OPENSTEAMTOOL_RELEASES_URL,
+                self._releases_url,
                 timeout=HTTP_DEFAULT_TIMEOUT,
                 allow_redirects=True,
             )
             resp.raise_for_status()
             html = resp.text
 
-            # 提取最新版本的 tag_name
-            # GitHub releases 页面格式：<a href="/OpenSteam001/OpenSteamTool/releases/tag/v1.2.3">
-            tag_pattern = r'/OpenSteam001/OpenSteamTool/releases/tag/([^"\'>\s]+)'
+            # 提取最新版本的 tag_name（使用动态 owner/repo）
+            # GitHub releases 页面格式：<a href="/{owner}/{repo}/releases/tag/v1.2.3">
+            tag_pattern = rf'/{re.escape(self._owner)}/{re.escape(self._repo)}/releases/tag/([^"\'>\s]+)'
             matches = re.findall(tag_pattern, html)
 
             if not matches:
@@ -109,7 +137,7 @@ class GitHubReleases(QObject):
                 "tag_name": latest_tag,
                 "published_at": "",
                 "body": "",
-                "html_url": f"{OPENSTEAMTOOL_RELEASES_URL}/tag/{latest_tag}",
+                "html_url": f"{self._releases_url}/tag/{latest_tag}",
                 "assets": [],
             }
 
@@ -140,18 +168,17 @@ class GitHubReleases(QObject):
         """
         try:
             # 访问该版本的 release 页面
-            release_url = f"{OPENSTEAMTOOL_REPO_URL}/releases/tag/{version}"
+            release_url = f"{self._repo_url}/releases/tag/{version}"
             logger.info(f"Scraping release page: {release_url}")
 
             resp = self._session.get(release_url, timeout=HTTP_DEFAULT_TIMEOUT)
             resp.raise_for_status()
             html = resp.text
 
-            # 查找 ZIP 文件的下载链接
+            # 查找 ZIP 文件的下载链接（使用动态 owner/repo）
             # GitHub 页面格式：
-            # <a href="/OpenSteam001/OpenSteamTool/releases/download/1.4.8/OpenSteamTool-1.4.8-Release.zip">
-            # 使用更宽松的匹配模式
-            zip_pattern = r'/OpenSteam001/OpenSteamTool/releases/download/[^"]+\.zip'
+            # <a href="/{owner}/{repo}/releases/download/1.4.8/OpenSteamTool-1.4.8-Release.zip">
+            zip_pattern = rf'/{re.escape(self._owner)}/{re.escape(self._repo)}/releases/download/[^"]+\.zip'
             matches = re.findall(zip_pattern, html)
 
             if not matches:
@@ -203,7 +230,7 @@ class GitHubReleases(QObject):
         ]
 
         for name in possible_names:
-            url = f"{OPENSTEAMTOOL_REPO_URL}/releases/download/{version}/{name}"
+            url = f"{self._repo_url}/releases/download/{version}/{name}"
             logger.info(f"Trying guess URL: {url}")
             # 发送 HEAD 请求检查 URL 是否有效
             try:
@@ -318,9 +345,9 @@ class GitHubReleases(QObject):
             self._session.close()
 
 
-def get_latest_release_info() -> Optional[dict]:
+def get_latest_release_info(source: str | None = None, custom_repo_url: str | None = None) -> Optional[dict]:
     """获取最新 release 信息的便捷函数"""
-    client = GitHubReleases()
+    client = GitHubReleases(source=source, custom_repo_url=custom_repo_url)
     try:
         return client.get_latest_release_info()
     finally:

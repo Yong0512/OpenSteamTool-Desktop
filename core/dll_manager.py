@@ -57,9 +57,16 @@ class DLLManager(QObject):
     download_finished = pyqtSignal(bool, str)  # success, message
     version_check_finished = pyqtSignal(bool, str)  # update_available, message
 
-    def __init__(self, parent: Optional[QObject] = None):
+    def __init__(
+        self,
+        parent: Optional[QObject] = None,
+        source: str | None = None,
+        custom_repo_url: str | None = None,
+    ):
         super().__init__(parent)
-        self._github = GitHubReleases()
+        self._source = source
+        self._custom_repo_url = custom_repo_url
+        self._github = GitHubReleases(source=source, custom_repo_url=custom_repo_url)
         self._dll_dir = PathManager.base_dir() / DLL_DIR_NAME
         self._dll_dir.mkdir(parents=True, exist_ok=True)
         self._current_version_file = self._dll_dir / "current_version.json"
@@ -67,6 +74,18 @@ class DLLManager(QObject):
         # 连接 GitHub 下载进度信号
         self._github.download_progress.connect(self.download_progress.emit)
         self._github.download_finished.connect(self.download_finished.emit)
+
+    def update_source(self, source: str | None = None, custom_repo_url: str | None = None):
+        """更新仓库源配置（切换更新源时调用）"""
+        self._source = source
+        self._custom_repo_url = custom_repo_url
+        # 重新创建 GitHubReleases 实例
+        if self._github:
+            self._github.close()
+        self._github = GitHubReleases(source=source, custom_repo_url=custom_repo_url)
+        self._github.download_progress.connect(self.download_progress.emit)
+        self._github.download_finished.connect(self.download_finished.emit)
+        logger.info(f"DLLManager source updated to: {source}")
 
     def get_dll_dir(self) -> Path:
         """获取 DLL 根目录"""

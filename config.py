@@ -28,9 +28,45 @@ GITHUB_ISSUES_URL: str = f"{GITHUB_REPO_URL}/issues/new"
 GITHUB_API_LATEST_RELEASE: str = f"https://api.github.com/repos/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases/latest"
 GITHUB_API_LATEST: str = GITHUB_API_LATEST_RELEASE  # 别名
 
-# ============ OpenSteamTool 仓库（DLL 发布位置）============
-OPENSTEAMTOOL_REPO_URL: str = "https://github.com/OpenSteam001/OpenSteamTool"
-OPENSTEAMTOOL_RELEASES_URL: str = "https://github.com/OpenSteam001/OpenSteamTool/releases"
+# ============ OpenSteamTool 仓库预设（DLL 发布位置）============
+# 预设更新源：key 为标识，value 为 (owner, repo, 显示名称)
+OPENSTEAMTOOL_REPO_PRESETS: dict[str, tuple[str, str, str]] = {
+    "custom": ("", "", "自定义"),
+    "OpenSteam001/OpenSteamTool": ("OpenSteam001", "OpenSteamTool", "OpenSteam001/OpenSteamTool"),
+    "pvzcxw/OpenSteamTool-plus": ("pvzcxw", "OpenSteamTool-plus", "pvzcxw/OpenSteamTool-plus"),
+}
+
+# 默认更新源
+DEFAULT_OPENSTEAMTOOL_SOURCE: str = "OpenSteam001/OpenSteamTool"
+
+
+def get_opensteamtool_repo_url(source: str | None = None) -> str:
+    """根据更新源标识获取仓库 URL"""
+    preset = OPENSTEAMTOOL_REPO_PRESETS.get(source or DEFAULT_OPENSTEAMTOOL_SOURCE)
+    if preset and preset[0] and preset[1]:
+        return f"https://github.com/{preset[0]}/{preset[1]}"
+    # 回退默认值
+    default = OPENSTEAMTOOL_REPO_PRESETS[DEFAULT_OPENSTEAMTOOL_SOURCE]
+    return f"https://github.com/{default[0]}/{default[1]}"
+
+
+def get_opensteamtool_releases_url(source: str | None = None) -> str:
+    """根据更新源标识获取 releases URL"""
+    return f"{get_opensteamtool_repo_url(source)}/releases"
+
+
+def get_opensteamtool_owner_repo(source: str | None = None) -> tuple[str, str]:
+    """根据更新源标识获取 (owner, repo)"""
+    preset = OPENSTEAMTOOL_REPO_PRESETS.get(source or DEFAULT_OPENSTEAMTOOL_SOURCE)
+    if preset and preset[0] and preset[1]:
+        return preset[0], preset[1]
+    default = OPENSTEAMTOOL_REPO_PRESETS[DEFAULT_OPENSTEAMTOOL_SOURCE]
+    return default[0], default[1]
+
+
+# 保留原常量作为默认值（向后兼容）
+OPENSTEAMTOOL_REPO_URL: str = get_opensteamtool_repo_url()
+OPENSTEAMTOOL_RELEASES_URL: str = get_opensteamtool_releases_url()
 
 # ============ Steam 下载 ============
 STEAM_DOWNLOAD_URL: str = "https://store.steampowered.com/about/"
