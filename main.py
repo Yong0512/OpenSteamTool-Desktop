@@ -178,7 +178,7 @@ def main() -> None:
 
     # ── 核心模块 ──
     logger.debug("Initializing SteamBridge...")
-    bridge = SteamBridge()
+    bridge = SteamBridge(config_manager=config_manager)
     logger.debug("Steam path detected: %s", bridge.get_steam_path() or 'Not found')
     logger.info("Using built-in DLL directory: %s", bridge.get_dll_path())
 

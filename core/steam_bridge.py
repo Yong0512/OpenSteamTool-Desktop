@@ -31,11 +31,19 @@ class SteamBridge:
     3. 验证注入是否成功（通过日志文件）
     """
 
-    def __init__(self):
+    def __init__(self, config_manager=None):
         self._steam_path = ""
         self._lua_dir = ""
-        # 使用 DLLManager 管理 DLL 路径
-        self._dll_manager = DLLManager()
+        # 从配置中读取更新源设置
+        self._config = config_manager
+        source = None
+        custom_url = None
+        if config_manager:
+            source = config_manager.get("dll_update_source", None)
+            custom_url = config_manager.get("dll_update_custom_url", None)
+        logger.info(f"SteamBridge: loading DLL update source: {source}")
+        # 使用 DLLManager 管理 DLL 路径（传入仓库配置）
+        self._dll_manager = DLLManager(source=source, custom_repo_url=custom_url)
         self._dll_source_dir = ""
         self._detector = SteamDetector()
         self._injector = DLLInjector()
@@ -43,6 +51,26 @@ class SteamBridge:
         self._detect_steam()
         # 自动设置 DLL 源目录（优先使用 DLLManager 管理的路径）
         self._update_dll_source_from_manager()
+
+    def update_dll_source(self, source: str | None = None, custom_repo_url: str | None = None):
+        """更新 DLL 更新源（切换更新源时调用）
+
+        Args:
+            source: 预设更新源标识
+            custom_repo_url: 自定义仓库 URL
+        """
+        logger.info(f"Updating DLL source to: {source}, custom_url: {custom_repo_url}")
+        self._dll_manager.update_source(source=source, custom_repo_url=custom_repo_url)
+        self._update_dll_source_from_manager()
+
+    def save_dll_source_config(self, source: str | None = None, custom_repo_url: str | None = None):
+        """保存 DLL 更新源配置到 ConfigManager"""
+        if self._config:
+            self._config.set_bulk({
+                "dll_update_source": source,
+                "dll_update_custom_url": custom_repo_url,
+            })
+        self.update_dll_source(source=source, custom_repo_url=custom_repo_url)
 
     def _update_dll_source_from_manager(self):
         """从 DLLManager 获取 DLL 路径并更新注入器

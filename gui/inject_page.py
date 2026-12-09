@@ -21,6 +21,7 @@ from core.steam_bridge import SteamBridge
 from core.steam_detector import SteamDetector, SteamStatus
 from core.config_manager import ConfigManager
 from core.dll_manager import DLLManager
+from config import OPENSTEAMTOOL_REPO_PRESETS, DEFAULT_OPENSTEAMTOOL_SOURCE
 from utils.logger import setup_logger
 
 
@@ -75,6 +76,7 @@ class InjectPage(ScrollArea):
 
         self._build_status_card()
         self._build_steam_path_card()
+        self._build_update_source_card()
         self._build_inject_actions_card()
         self._build_advanced_card()
 
@@ -145,6 +147,67 @@ class InjectPage(ScrollArea):
         layout.addWidget(hint_label)
 
         self._main_layout.addWidget(card)
+
+    def _build_update_source_card(self):
+        """构建 DLL 更新源设置卡片"""
+        card = CardWidget()
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(16)
+
+        header = SubtitleLabel("DLL 更新源")
+        layout.addWidget(header)
+
+        # 下拉菜单选择
+        combo_layout = QHBoxLayout()
+        combo_label = BodyLabel("更新源")
+        combo_layout.addWidget(combo_label)
+        combo_layout.addStretch()
+
+        self.update_source_combo = ComboBox()
+        self.update_source_combo.setMinimumWidth(280)
+        # 添加预设选项（按显示顺序）
+        preset_keys = [
+            "OpenSteam001/OpenSteamTool",
+            "pvzcxw/OpenSteamTool-plus",
+            "custom",
+        ]
+        for key in preset_keys:
+            display_name = OPENSTEAMTOOL_REPO_PRESETS[key][2]
+            self.update_source_combo.addItem(display_name, userData=key)
+        self.update_source_combo.currentIndexChanged.connect(self._on_source_changed)
+        combo_layout.addWidget(self.update_source_combo)
+        layout.addLayout(combo_layout)
+
+        # 自定义 URL 输入（仅在 custom 选项时显示）
+        custom_layout = QHBoxLayout()
+        custom_label = BodyLabel("自定义仓库 URL")
+        custom_layout.addWidget(custom_label)
+        custom_layout.addStretch()
+
+        self.custom_url_input = LineEdit()
+        self.custom_url_input.setPlaceholderText("https://github.com/user/repo")
+        self.custom_url_input.setMinimumWidth(280)
+        custom_layout.addWidget(self.custom_url_input)
+        layout.addLayout(custom_layout)
+
+        # 保存按钮
+        btn_layout = QHBoxLayout()
+        btn_layout.addStretch()
+        self.save_source_btn = PrimaryPushButton(FluentIcon.SAVE, "保存并应用")
+        self.save_source_btn.clicked.connect(self._on_save_source)
+        btn_layout.addWidget(self.save_source_btn)
+        layout.addLayout(btn_layout)
+
+        # 提示文本
+        hint_label = CaptionLabel("选择 OpenSteamTool DLL 的下载来源，切换后将使用新源检查更新和下载")
+        hint_label.setTextColor("#888888", "#888888")
+        layout.addWidget(hint_label)
+
+        self._main_layout.addWidget(card)
+
+        # 保存 UI 引用，以便在加载配置后更新可见性
+        self._custom_url_label = custom_label
 
     def _build_inject_actions_card(self):
         """构建注入操作卡片"""
@@ -348,6 +411,85 @@ class InjectPage(ScrollArea):
                 app_state.set(STEAM_PATH, steam_path)
         except Exception:
             pass
+
+        # 加载 DLL 更新源设置
+        try:
+            source = self._config.get("dll_update_source", DEFAULT_OPENSTEAMTOOL_SOURCE)
+            custom_url = self._config.get("dll_update_custom_url", "")
+
+            # 在下拉菜单中选择对应项
+            for i in range(self.update_source_combo.count()):
+                if self.update_source_combo.itemData(i) == source:
+                    self.update_source_combo.setCurrentIndex(i)
+                    break
+            else:
+                # 未找到匹配项，默认选第一个（OpenSteam001/OpenSteamTool）
+                self.update_source_combo.setCurrentIndex(0)
+
+            # 设置自定义 URL
+            if custom_url:
+                self.custom_url_input.setText(custom_url)
+
+            # 更新自定义 URL 输入框可见性
+            self._update_custom_url_visibility()
+        except Exception as e:
+            logger.warning(f"加载 DLL 更新源配置失败: {e}")
+
+    # ---- DLL 更新源设置 ----
+
+    def _on_source_changed(self, index: int):
+        """下拉菜单选择变更事件"""
+        self._update_custom_url_visibility()
+
+    def _update_custom_url_visibility(self):
+        """根据当前选择更新自定义 URL 输入框的可见性"""
+        current_data = self.update_source_combo.currentData()
+        is_custom = (current_data == "custom")
+        self.custom_url_input.setEnabled(is_custom)
+        if not is_custom:
+            self.custom_url_input.setPlaceholderText("（仅自定义源需要）")
+        else:
+            self.custom_url_input.setPlaceholderText("https://github.com/user/repo")
+
+    def _on_save_source(self):
+        """保存 DLL 更新源设置"""
+        current_data = self.update_source_combo.currentData()
+        custom_url = self.custom_url_input.text().strip()
+
+        # 验证输入
+        if current_data == "custom":
+            if not custom_url:
+                InfoBar.warning(
+                    "输入为空", "请输入自定义仓库 URL",
+                    parent=self, position=InfoBarPosition.TOP,
+                )
+                return
+            # 简单验证 URL 格式
+            if not ("github.com" in custom_url and "/" in custom_url.replace("https://", "").replace("http://", "")):
+                InfoBar.warning(
+                    "URL 格式错误", "请输入有效的 GitHub 仓库 URL（如 https://github.com/user/repo）",
+                    parent=self, position=InfoBarPosition.TOP,
+                )
+                return
+
+        try:
+            # 保存并应用配置
+            self._bridge.save_dll_source_config(
+                source=current_data,
+                custom_repo_url=custom_url if current_data == "custom" else None,
+            )
+            InfoBar.success(
+                "保存成功",
+                f"DLL 更新源已设置为：{self.update_source_combo.currentText()}",
+                parent=self, position=InfoBarPosition.TOP,
+            )
+            logger.info(f"DLL update source saved: {current_data}, custom_url: {custom_url if current_data == 'custom' else None}")
+        except Exception as e:
+            logger.error(f"保存 DLL 更新源失败: {e}")
+            InfoBar.error(
+                "保存失败", f"保存更新源设置失败：{e}",
+                parent=self, position=InfoBarPosition.TOP,
+            )
 
     # ---- 注入操作 ----
 
